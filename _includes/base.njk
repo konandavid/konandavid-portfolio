@@ -1791,11 +1791,8 @@ overscroll-behavior-x: contain;
         .yt-stage[hidden] { display: none; }
         .yt-stage.show-ui { cursor: pointer; }
         .yt-stage .yt-host { position: absolute; inset: 0; opacity: 0; transition: opacity 0.7s ease; }
-        .yt-stage.poster-off .yt-host { opacity: 1; }
+        .yt-stage.is-playing .yt-host { opacity: 1; }
         .yt-stage .yt-host iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; pointer-events: none; }
-        .yt-poster { position: absolute; inset: 0; z-index: 1; width: 100%; height: 100%; object-fit: cover; pointer-events: none; transition: opacity 0.9s ease; }
-        .yt-poster[hidden] { display: none; }
-        .yt-stage.poster-off .yt-poster { opacity: 0; }
         .yt-shield { position: absolute; inset: 0; z-index: 2; }
         .yt-veil { position: absolute; inset: 0; z-index: 3; pointer-events: none; background: linear-gradient(to bottom, #000 0, transparent 18%, transparent 78%, #000 100%); opacity: 0; transition: opacity 0.35s ease; }
         .yt-stage.is-paused .yt-veil { opacity: 1; }
@@ -1886,7 +1883,6 @@ overscroll-behavior-x: contain;
             <video id="modal-mp4" hidden controls playsinline preload="auto"></video>
             <div id="yt-stage" class="yt-stage" hidden>
                 <div class="yt-host" id="yt-host"></div>
-                <img class="yt-poster" id="yt-poster" alt="" hidden>
                 <div class="yt-shield" id="yt-shield"></div>
                 <div class="yt-veil"></div>
                 <div class="yt-progress" id="yt-progress"><div class="yt-progress-track"><div class="yt-progress-fill" id="yt-progress-fill"></div></div></div>
@@ -2081,17 +2077,9 @@ overscroll-behavior-x: contain;
             clearTimeout(yt.uiTimer);
             yt.uiTimer = setTimeout(() => { ytStage.classList.remove('show-ui'); videoModal?.classList.remove('ui-on'); }, 2000);
         }
-        const ytPoster = document.getElementById('yt-poster');
-        function startYt(id, start, card) {
+        function startYt(id, start) {
             stopYt();
             if (!ytStage || !ytHost) return false;
-            // YouTube always shows its own title / pause button / "more videos" for ~3s when playback starts:
-            // the project's cover sits on top during that time, then the film fades in
-            const cimg = card && card.querySelector('.project-media img');
-            if (ytPoster) {
-                if (cimg) { ytPoster.src = cimg.currentSrc || cimg.src; ytPoster.hidden = false; }
-                else { ytPoster.hidden = true; ytPoster.removeAttribute('src'); }
-            }
             ytStage.hidden = false;
             ytStage.classList.remove('is-playing', 'is-paused');
             videoModal?.classList.add('yt-cinema');
@@ -2110,10 +2098,7 @@ overscroll-behavior-x: contain;
                             setTimeout(() => { if (yt.token === token && !ytStage.classList.contains('is-playing')) ytStage.classList.add('is-paused'); }, 2500);
                         },
                         onStateChange: (e) => {
-                            if (e.data === YT.PlayerState.PLAYING) {
-                                if (!ytStage.classList.contains('is-playing')) setTimeout(() => { if (yt.token === token) ytStage.classList.add('poster-off'); }, 3200);
-                                ytStage.classList.add('is-playing'); ytStage.classList.remove('is-paused');
-                            }
+                            if (e.data === YT.PlayerState.PLAYING) { ytStage.classList.add('is-playing'); ytStage.classList.remove('is-paused'); }
                             else if (e.data === YT.PlayerState.PAUSED) ytStage.classList.add('is-paused');
                             else if (e.data === YT.PlayerState.ENDED) closeModal();
                         }
@@ -2133,7 +2118,7 @@ overscroll-behavior-x: contain;
             yt.player = null;
             if (ytHost) ytHost.innerHTML = '';
             if (ytFill) ytFill.style.width = '0';
-            if (ytStage) { ytStage.hidden = true; ytStage.classList.remove('is-playing', 'is-paused', 'show-ui', 'poster-off'); }
+            if (ytStage) { ytStage.hidden = true; ytStage.classList.remove('is-playing', 'is-paused', 'show-ui'); }
             videoModal?.classList.remove('yt-cinema', 'ui-on');
         }
         function ytToggle() {
@@ -2283,7 +2268,7 @@ overscroll-behavior-x: contain;
                     if (yt && ytStage) {
                         modalVideo.src = ''; modalVideo.hidden = true;
                         stopMp4();
-                        startYt(yt[1], parseInt(ytStart || '0', 10), btn.closest('.project-card'));
+                        startYt(yt[1], parseInt(ytStart || '0', 10));
                     } else if (mp4 && modalMp4) {
                         stopYt();
                         modalVideo.src = ''; modalVideo.hidden = true;
