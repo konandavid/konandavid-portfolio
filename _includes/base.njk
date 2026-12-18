@@ -1785,6 +1785,29 @@ overscroll-behavior-x: contain;
             .mp4-nav .mp4-next { right: 8px; }
             .mp4-nav button { width: 38px; height: 38px; font-size: 22px; }
         }
+
+        /* YouTube in cinema mode: no YouTube interface, just the film. Thin orange line + pause icon appear when the mouse moves */
+        .yt-stage { position: relative; width: 100%; aspect-ratio: 16 / 9; background: #000; border-radius: 12px; overflow: hidden; cursor: none; }
+        .yt-stage[hidden] { display: none; }
+        .yt-stage.show-ui { cursor: pointer; }
+        .yt-stage .yt-host { position: absolute; inset: 0; opacity: 0; transition: opacity 0.7s ease; }
+        .yt-stage.is-playing .yt-host { opacity: 1; }
+        .yt-stage .yt-host iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; pointer-events: none; }
+        .yt-shield { position: absolute; inset: 0; z-index: 2; }
+        .yt-veil { position: absolute; inset: 0; z-index: 3; pointer-events: none; background: #000; opacity: 0; transition: opacity 0.35s ease; }
+        .yt-stage.is-paused .yt-veil { opacity: 0.88; }
+        .yt-play { position: absolute; top: 50%; left: 50%; z-index: 4; width: 72px; height: 72px; margin: -36px 0 0 -36px; border-radius: 50%; border: 1px solid rgba(255,255,255,0.3); background: rgba(255,255,255,0.08); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); pointer-events: none; opacity: 0; transform: scale(0.9); transition: opacity 0.3s ease, transform 0.3s ease; }
+        .yt-play::before { content: ''; position: absolute; top: 50%; left: 50%; margin: -11px 0 0 -6px; border-style: solid; border-width: 11px 0 11px 18px; border-color: transparent transparent transparent #fff; }
+        .yt-stage.is-paused .yt-play { opacity: 1; transform: scale(1); }
+        .yt-progress { position: absolute; left: 0; right: 0; bottom: 0; z-index: 5; height: 22px; display: flex; align-items: flex-end; cursor: pointer; opacity: 0; transition: opacity 0.4s ease; }
+        .yt-stage.show-ui .yt-progress, .yt-stage.is-paused .yt-progress { opacity: 1; }
+        .yt-progress-track { width: 100%; height: 3px; background: rgba(255,255,255,0.15); transition: height 0.2s ease; }
+        .yt-progress:hover .yt-progress-track { height: 6px; }
+        .video-modal.yt-cinema .video-modal-close, .video-modal.yt-cinema .modal-info { opacity: 0; transition: opacity 0.5s ease; }
+        .video-modal.yt-cinema.ui-on .video-modal-close, .video-modal.yt-cinema.ui-on .modal-info, .video-modal.yt-cinema.info-open .modal-info { opacity: 1; }
+        .video-modal.yt-cinema { cursor: none; }
+        .video-modal.yt-cinema.ui-on { cursor: default; }
+        .yt-progress-fill { height: 100%; width: 0; background: var(--accent); box-shadow: 0 0 12px var(--accent-glow, rgba(255,107,53,0.5)); }
     </style>
     
     <!-- Structured Data (JSON-LD) for SEO -->
@@ -1861,6 +1884,13 @@ overscroll-behavior-x: contain;
             <button class="video-modal-close" id="modal-close"></button>
             <iframe id="modal-video" src="" allow="autoplay; fullscreen" allowfullscreen></iframe>
             <video id="modal-mp4" hidden controls playsinline preload="auto"></video>
+            <div id="yt-stage" class="yt-stage" hidden>
+                <div class="yt-host" id="yt-host"></div>
+                <div class="yt-shield" id="yt-shield"></div>
+                <div class="yt-veil"></div>
+                <div class="yt-play"></div>
+                <div class="yt-progress" id="yt-progress"><div class="yt-progress-track"><div class="yt-progress-fill" id="yt-progress-fill"></div></div></div>
+            </div>
             <div class="mp4-nav" id="mp4-nav" hidden><button type="button" class="mp4-prev" aria-label="Previous video">&#8249;</button><span class="mp4-count"></span><button type="button" class="mp4-next" aria-label="Next video">&#8250;</button></div>
             <img id="modal-cover" class="modal-cover" alt="" hidden>
             <div id="modal-slides" class="modal-slides" hidden>
@@ -2028,6 +2058,92 @@ overscroll-behavior-x: contain;
         function stopMp4() { if (modalMp4) { modalMp4.pause(); modalMp4.removeAttribute('src'); modalMp4.load(); modalMp4.hidden = true; } mp4List.items = []; if (mp4Nav) mp4Nav.hidden = true; }
         const modalCover = document.getElementById('modal-cover');
         const modalInfo = document.getElementById('modal-info');
+        // YouTube in cinema mode (official YouTube API, controls hidden, our own minimal UI on top)
+        const ytStage = document.getElementById('yt-stage');
+        const ytHost = document.getElementById('yt-host');
+        const ytFill = document.getElementById('yt-progress-fill');
+        const yt = { player: null, timer: null, uiTimer: null, apiLoading: false, waiting: [] };
+        function loadYtApi(cb) {
+            if (window.YT && window.YT.Player) return cb();
+            yt.waiting.push(cb);
+            if (yt.apiLoading) return;
+            yt.apiLoading = true;
+            const prev = window.onYouTubeIframeAPIReady;
+            window.onYouTubeIframeAPIReady = () => { if (prev) prev(); yt.waiting.splice(0).forEach(f => f()); };
+            const sc = document.createElement('script');
+            sc.src = 'https://www.youtube.com/iframe_api';
+            document.head.appendChild(sc);
+        }
+        function ytShowUI() {
+            if (!ytStage) return;
+            ytStage.classList.add('show-ui');
+            videoModal?.classList.add('ui-on');
+            clearTimeout(yt.uiTimer);
+            yt.uiTimer = setTimeout(() => { ytStage.classList.remove('show-ui'); videoModal?.classList.remove('ui-on'); }, 2000);
+        }
+        function startYt(id, start) {
+            stopYt();
+            if (!ytStage || !ytHost) return false;
+            ytStage.hidden = false;
+            ytStage.classList.remove('is-playing', 'is-paused');
+            videoModal?.classList.add('yt-cinema');
+            ytHost.innerHTML = '<div id="yt-player"></div>';
+            const token = {};
+            yt.token = token;
+            loadYtApi(() => {
+                if (yt.token !== token) return;
+                yt.player = new YT.Player('yt-player', {
+                    videoId: id,
+                    playerVars: { autoplay: 1, controls: 0, rel: 0, modestbranding: 1, playsinline: 1, iv_load_policy: 3, disablekb: 1, fs: 0, cc_load_policy: 0, start: start || 0 },
+                    events: {
+                        onReady: (e) => {
+                            e.target.playVideo();
+                            // Phone blocked autoplay: show the play button, one tap starts it
+                            setTimeout(() => { if (yt.token === token && !ytStage.classList.contains('is-playing')) ytStage.classList.add('is-paused'); }, 2500);
+                        },
+                        onStateChange: (e) => {
+                            if (e.data === YT.PlayerState.PLAYING) { ytStage.classList.add('is-playing'); ytStage.classList.remove('is-paused'); }
+                            else if (e.data === YT.PlayerState.PAUSED) ytStage.classList.add('is-paused');
+                            else if (e.data === YT.PlayerState.ENDED) closeModal();
+                        }
+                    }
+                });
+            });
+            yt.timer = setInterval(() => {
+                const p = yt.player;
+                if (p && p.getDuration && ytFill) { const d = p.getDuration(); if (d) ytFill.style.width = (p.getCurrentTime() / d * 100) + '%'; }
+            }, 200);
+            return true;
+        }
+        function stopYt() {
+            yt.token = null;
+            clearInterval(yt.timer); clearTimeout(yt.uiTimer);
+            if (yt.player && yt.player.destroy) { try { yt.player.destroy(); } catch (err) {} }
+            yt.player = null;
+            if (ytHost) ytHost.innerHTML = '';
+            if (ytFill) ytFill.style.width = '0';
+            if (ytStage) { ytStage.hidden = true; ytStage.classList.remove('is-playing', 'is-paused', 'show-ui'); }
+            videoModal?.classList.remove('yt-cinema', 'ui-on');
+        }
+        function ytToggle() {
+            const p = yt.player;
+            if (!p || !p.getPlayerState) return;
+            if (p.getPlayerState() === YT.PlayerState.PLAYING) p.pauseVideo(); else { p.playVideo(); ytShowUI(); }
+        }
+        videoModal?.addEventListener('mousemove', () => { if (videoModal.classList.contains('yt-cinema')) ytShowUI(); });
+        videoModal?.addEventListener('touchstart', () => { if (videoModal.classList.contains('yt-cinema')) ytShowUI(); }, { passive: true });
+        document.getElementById('yt-shield')?.addEventListener('click', (e) => { e.stopPropagation(); ytToggle(); });
+        document.getElementById('yt-progress')?.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const p = yt.player;
+            if (!p || !p.getDuration) return;
+            const r = e.currentTarget.getBoundingClientRect();
+            p.seekTo(Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * p.getDuration(), true);
+            ytShowUI();
+        });
+        document.addEventListener('keydown', (e) => {
+            if (e.code === 'Space' && ytStage && !ytStage.hidden && videoModal?.classList.contains('active')) { e.preventDefault(); ytToggle(); }
+        });
 
         // Description of the clicked project, shown under the video (or under the cover if there is no video)
         function fillModalInfo(card) {
@@ -2080,6 +2196,7 @@ overscroll-behavior-x: contain;
             videoModal.classList.remove('active', 'info-open', 'is-vertical');
             modalVideo.src = '';
             stopMp4();
+            stopYt();
             if (modalCover) { modalCover.hidden = true; modalCover.removeAttribute('src'); }
             stopSlides();
             document.body.style.overflow = '';
@@ -2089,6 +2206,7 @@ overscroll-behavior-x: contain;
             modalVideo.src = '';
             modalVideo.hidden = true;
             stopMp4();
+            stopYt();
             if (modalCover) modalCover.hidden = true;
             stopSlides();
             const gallery = (card.dataset.gallery || '').split('|').filter(Boolean);
@@ -2151,7 +2269,12 @@ overscroll-behavior-x: contain;
                     videoModal.classList.toggle('is-vertical', !!ig || (mp4 && btn.closest('.project-card')?.dataset.vertical === '1'));
                     if (modalCover) modalCover.hidden = true;
                     stopSlides();
-                    if (mp4 && modalMp4) {
+                    if (yt && ytStage) {
+                        modalVideo.src = ''; modalVideo.hidden = true;
+                        stopMp4();
+                        startYt(yt[1], parseInt(ytStart || '0', 10));
+                    } else if (mp4 && modalMp4) {
+                        stopYt();
                         modalVideo.src = ''; modalVideo.hidden = true;
                         modalMp4.hidden = false;
                         const more = (btn.closest('.project-card')?.dataset.videos || '').split('|').filter(Boolean);
@@ -2159,6 +2282,7 @@ overscroll-behavior-x: contain;
                         showMp4(0);
                     } else {
                         stopMp4();
+                        stopYt();
                         modalVideo.hidden = false;
                         modalVideo.src = embed;
                     }
